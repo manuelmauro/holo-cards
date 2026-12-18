@@ -3,6 +3,8 @@
 A proof of concept of holographic trading cards in [Bevy](https://bevy.org) 0.20,
 inspired by [simeydotme/pokemon-cards-css](https://github.com/simeydotme/pokemon-cards-css).
 
+**[Try it in the browser](https://manuelmauro.github.io/holo-cards/)** (WebGL2, about 10 MB to download).
+
 The CSS project fakes depth with stacked gradients, blend modes and a pointer-driven
 tilt. Here the cards are real 3D quads, and one fragment shader
 (`assets/shaders/holo_card.wesl`) builds the same layers procedurally: the rainbow
@@ -22,6 +24,19 @@ cargo run --release
 - **Hover** a card: it tilts toward the pointer and the glare follows.
 - **Click**: inspect it up close (click again or press **Esc** to put it back).
 - **Right-click** or **F**: flip it over.
+
+## Web build
+
+The live demo is built and deployed to GitHub Pages by `.github/workflows/pages.yml`
+on every push to `master`. To build it locally:
+
+```sh
+cargo build --profile web --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-dir site --out-name holo-cards \
+  target/wasm32-unknown-unknown/web/holo-cards.wasm
+cp web/index.html site/ && cp -R assets site/assets
+python3 -m http.server -d site
+```
 
 ## Screenshots without a mouse
 

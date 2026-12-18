@@ -14,6 +14,7 @@ use std::f32::consts::{PI, TAU};
 use std::ops::{Add, Mul, Sub};
 
 use bevy::{
+    asset::AssetMetaCheck,
     core_pipeline::tonemapping::Tonemapping,
     post_process::bloom::Bloom,
     prelude::*,
@@ -203,14 +204,24 @@ struct CardLabel;
 fn main() {
     App::new()
         .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Holo Cards".into(),
-                    resolution: WindowResolution::new(1600, 900),
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Holo Cards".into(),
+                        resolution: WindowResolution::new(1600, 900),
+                        // On the web, draw into the page's canvas and follow its size.
+                        canvas: Some("#bevy".into()),
+                        fit_canvas_to_parent: true,
+                        prevent_default_event_handling: true,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                // A static host has no `.meta` files: don't request them.
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
                     ..default()
                 }),
-                ..default()
-            }),
             MaterialPlugin::<CardMaterial>::default(),
             capture::CapturePlugin,
         ))
@@ -306,7 +317,7 @@ fn setup_scene(
 
 fn setup_ui(mut commands: Commands) {
     commands.spawn((
-        Text::new("Hover to tilt  ·  Click to inspect  ·  Right-click or F to flip  ·  Esc to put back"),
+        Text::new("Hover to tilt  |  Click to inspect  |  Right-click or F to flip  |  Esc to put back"),
         TextFont {
             font_size: FontSize::Px(16.0),
             ..default()

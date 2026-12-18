@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Holo Cards</title>
+  <meta name="description" content="Holographic trading cards rendered in Bevy, running in the browser with WebAssembly.">
+  <style>
+    html, body { margin: 0; height: 100%; background: #08080d; color: #cfcfe0;
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+    #bevy { display: block; width: 100%; height: 100%; outline: none; }
+    #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px;
+      text-align: center; pointer-events: none; transition: opacity .4s; }
+    #loading.done { opacity: 0; }
+    .bar { width: 240px; height: 4px; background: #222230; border-radius: 2px; overflow: hidden; }
+    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, #6cf, #c6f, #fc6); transition: width .1s; }
+    footer { position: fixed; right: 12px; bottom: 10px; font-size: 12px; opacity: .6; }
+    footer a { color: inherit; }
+    #error { color: #f88; max-width: 420px; }
+  </style>
+</head>
+<body>
+  <canvas id="bevy"></canvas>
+  <div id="loading">
+    <div>Loading Holo Cards…</div>
+    <div class="bar"><div id="progress"></div></div>
+    <div id="error"></div>
+  </div>
+  <footer><a href="https://github.com/manuelmauro/holo-cards">source on GitHub</a></footer>
+  <script type="module">
+    import init from "./holo-cards.js";
+
+    const loading = document.getElementById("loading");
+    const progress = document.getElementById("progress");
+
+    // Stream the module so the bar can show download progress.
+    async function fetchWithProgress(url) {
+      const res = await fetch(url);
+      const total = Number(res.headers.get("content-length")) || 0;
+      if (!total || !res.body) return res;
+      let loaded = 0;
+      const stream = res.body.pipeThrough(new TransformStream({
+        transform(chunk, ctrl) {
+          loaded += chunk.length;
+          progress.style.width = `${Math.min(100, (loaded / total) * 100)}%`;
+          ctrl.enqueue(chunk);
+        },
+      }));
+      return new Response(stream, { headers: { "content-type": "application/wasm" } });
+    }
+
+    document.getElementById("bevy").addEventListener("contextmenu", e => e.preventDefault());
+
+    // Bevy's app loop never returns from init(); hide the overlay once frames start.
+    requestAnimationFrame(function wait() {
+      if (window.__holoStarted) loading.classList.add("done");
+      else requestAnimationFrame(wait);
+    });
+    const res = fetchWithProgress("./holo-cards_bg.wasm");
+    res.then(() => { progress.style.width = "100%"; });
+    init({ module_or_path: res }).catch(err => {
+      // winit uses an exception for control flow; that one is not a failure.
+      if (String(err).includes("Using exceptions for control flow")) return;
+      console.error(err);
+      document.getElementById("error").textContent = "Failed to start: " + err;
+    });
+    const obs = new MutationObserver(() => { window.__holoStarted = true; });
+    obs.observe(document.getElementById("bevy"), { attributes: true });
+  </script>
+</body>
+</html>
