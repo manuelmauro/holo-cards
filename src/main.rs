@@ -32,8 +32,16 @@ const CARD_H: f32 = 3.5;
 
 /// Maximum tilt (radians) around the Y and X axes when the pointer is at an edge.
 const MAX_TILT: Vec2 = Vec2::new(0.38, 0.32);
-/// Where an inspected card flies to.
-const FOCUS_POS: Vec3 = Vec3::new(0.0, 0.0, 5.0);
+/// Distance between card centres in the grid.
+const GRID_STEP: Vec2 = Vec2::new(3.1, 4.0);
+/// The camera's vertical field of view.
+const FOV: f32 = PI / 4.0;
+/// Room around the grid, as a factor of its half-size.
+const GRID_MARGIN: f32 = 1.3;
+/// How much of the screen an inspected card fills, along its tighter axis.
+const FOCUS_FILL: f32 = 0.62;
+/// A touch that moves less than this (logical pixels) before lifting is a tap.
+const TAP_SLOP: f32 = 12.0;
 
 /// The foil treatments, after the ones in `pokemon-cards-css`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,8 +206,28 @@ pub struct CardFocus {
     pub focused: Option<Entity>,
 }
 
+/// Card positions and camera distance for the current viewport shape.
+#[derive(Resource, Default)]
+struct Layout {
+    size: Vec2,
+    focus_pos: Vec3,
+}
+
+/// What the pointer did this frame, mouse or touch alike.
+#[derive(Resource, Default)]
+pub struct PointerInput {
+    pub position: Option<Vec2>,
+    /// Left click, or a tap.
+    pub pressed: bool,
+    /// The last input came from a touch screen.
+    pub touch: bool,
+}
+
 #[derive(Component)]
 struct CardLabel;
+
+#[derive(Component)]
+struct HintText;
 
 fn main() {
     App::new()
@@ -227,15 +255,20 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb(0.03, 0.03, 0.05)))
         .init_resource::<CardFocus>()
+        .init_resource::<Layout>()
+        .init_resource::<PointerInput>()
         .add_systems(Startup, (setup_scene, setup_ui))
         .add_systems(
             Update,
             (
+                layout_cards,
+                read_pointer,
                 pick_card,
                 handle_input,
                 animate_cards,
                 update_materials,
                 update_label,
+                update_hint,
             )
                 .chain(),
         )
@@ -249,7 +282,12 @@ fn setup_scene(
 ) {
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.0, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Projection::Perspective(PerspectiveProjection {
+            fov: FOV,
+            ..default()
+        }),
+        // `layout_cards` moves it back or forth to fit the viewport.
+        Transform::from_xyz(0.0, 0.0, 12.0),
         // Linear tonemapping keeps the colours as designed; values above 1 (glare,
         // glitter) still feed the bloom.
         Tonemapping::Linear,
@@ -262,9 +300,8 @@ fn setup_scene(
     let quad = meshes.add(Rectangle::new(CARD_W, CARD_H));
 
     for (i, foil) in Foil::ALL.into_iter().enumerate() {
-        let col = (i % 3) as f32 - 1.0;
-        let row = if i < 3 { 1.0 } else { -1.0 };
-        let home = Vec3::new(col * 3.1, row * 2.0, 0.0);
+        // `layout_cards` sets the real place once the viewport size is known.
+        let home = Vec3::ZERO;
 
         let [frame, sky, ground] = foil.palette();
         let uniform = CardUniform {
@@ -317,7 +354,8 @@ fn setup_scene(
 
 fn setup_ui(mut commands: Commands) {
     commands.spawn((
-        Text::new("Hover to tilt  |  Click to inspect  |  Right-click or F to flip  |  Esc to put back"),
+        HintText,
+        Text::new(MOUSE_HINT),
         TextFont {
             font_size: FontSize::Px(16.0),
             ..default()
@@ -327,6 +365,7 @@ fn setup_ui(mut commands: Commands) {
             position_type: PositionType::Absolute,
             bottom: px(18),
             left: px(24),
+            right: px(24),
             ..default()
         },
     ));
@@ -347,17 +386,101 @@ fn setup_ui(mut commands: Commands) {
     ));
 }
 
+const MOUSE_HINT: &str =
+    "Hover to tilt  |  Click to inspect  |  Right-click or F to flip  |  Esc to put back";
+const TOUCH_HINT: &str = "Drag to tilt  |  Tap to inspect  |  Tap again to flip  |  Tap outside to put back";
+
+/// Lays the cards out for the viewport's shape (three columns when wide, two
+/// when tall), moves the camera so the grid fits, and picks where an
+/// inspected card goes so it fills the screen without being cut off.
+/// Runs again whenever the viewport changes size.
+fn layout_cards(
+    mut layout: ResMut<Layout>,
+    camera: Single<(&Camera, &mut Transform)>,
+    mut cards: Query<&mut Card>,
+) {
+    let (camera, mut camera_transform) = camera.into_inner();
+    let Some(size) = camera.logical_viewport_size() else {
+        return;
+    };
+    if size == layout.size || size.min_element() < 1.0 {
+        return;
+    }
+    layout.size = size;
+
+    let aspect = size.x / size.y;
+    let tan = (FOV / 2.0).tan();
+    let cols = if aspect < 1.0 { 2 } else { 3 };
+    let rows = Foil::ALL.len().div_ceil(cols);
+
+    let extent = Vec2::new(
+        (cols - 1) as f32 * GRID_STEP.x + CARD_W,
+        (rows - 1) as f32 * GRID_STEP.y + CARD_H,
+    ) / 2.0
+        * GRID_MARGIN;
+    let distance = (extent.y / tan).max(extent.x / (tan * aspect));
+    camera_transform.translation = Vec3::new(0.0, 0.0, distance);
+
+    let focus_distance =
+        (CARD_H / 2.0 / (FOCUS_FILL * tan)).max(CARD_W / 2.0 / (FOCUS_FILL * tan * aspect));
+    layout.focus_pos = Vec3::new(0.0, 0.0, distance - focus_distance);
+
+    for mut card in &mut cards {
+        let (col, row) = (card.index % cols, card.index / cols);
+        card.home = Vec3::new(
+            (col as f32 - (cols - 1) as f32 / 2.0) * GRID_STEP.x,
+            ((rows - 1) as f32 / 2.0 - row as f32) * GRID_STEP.y,
+            0.0,
+        );
+        // Jump rather than fly: on the web the window starts at a default size
+        // and is resized to the page a few frames later.
+        card.pos.value = card.home;
+    }
+}
+
+/// Turns mouse and touch into one pointer. A finger on the screen acts like a
+/// hovering mouse; a short touch that barely moved is a click.
+fn read_pointer(
+    window: Single<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut pointer: ResMut<PointerInput>,
+) {
+    let held = touches.iter().next();
+    let tap = touches
+        .iter_just_released()
+        .find(|touch| touch.distance().length() < TAP_SLOP);
+
+    if held.is_some() || touches.iter_just_released().next().is_some() {
+        pointer.touch = true;
+        pointer.position = held.or(tap).map(|touch| touch.position());
+        pointer.pressed = tap.is_some();
+        return;
+    }
+    // Browsers may also report a touch as mouse input; while the last input
+    // was a touch, a mouse only counts once it moves.
+    let cursor = window.cursor_position();
+    if pointer.touch && (cursor.is_none() || cursor == pointer.position) {
+        pointer.position = None;
+        pointer.pressed = false;
+        return;
+    }
+    pointer.touch = false;
+    pointer.position = cursor;
+    pointer.pressed = mouse.just_pressed(MouseButton::Left);
+}
+
 /// Casts the cursor ray against each card's resting plane (not the tilted one,
 /// which would make the tilt feed back into the pointer and jitter).
-fn pick_card(
-    window: Single<&Window, With<PrimaryWindow>>,
+pub fn pick_card(
+    pointer: Res<PointerInput>,
     camera: Single<(&Camera, &GlobalTransform)>,
     cards: Query<(Entity, &Card)>,
     mut focus: ResMut<CardFocus>,
 ) {
     let (camera, camera_transform) = *camera;
-    let ray = window
-        .cursor_position()
+    let ray = pointer
+        .position
         .and_then(|cursor| camera.viewport_to_world(camera_transform, cursor).ok());
 
     let mut best: Option<(f32, Entity, Vec2)> = None;
@@ -382,7 +505,8 @@ fn pick_card(
     focus.hovered = best.map(|(_, entity, uv)| (entity, uv));
 }
 
-fn handle_input(
+pub fn handle_input(
+    pointer: Res<PointerInput>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut focus: ResMut<CardFocus>,
@@ -390,7 +514,15 @@ fn handle_input(
 ) {
     let hovered = focus.hovered.map(|(entity, _)| entity);
 
-    if mouse.just_pressed(MouseButton::Left) {
+    // On touch there is no right button: tapping the inspected card flips it.
+    if pointer.pressed
+        && pointer.touch
+        && let Some(entity) = focus.focused.filter(|f| hovered == Some(*f))
+    {
+        if let Ok(mut card) = cards.get_mut(entity) {
+            card.flipped = !card.flipped;
+        }
+    } else if pointer.pressed {
         match (focus.focused, hovered) {
             (None, Some(entity)) => {
                 focus.focused = Some(entity);
@@ -417,6 +549,7 @@ fn handle_input(
 fn animate_cards(
     time: Res<Time>,
     focus: Res<CardFocus>,
+    layout: Res<Layout>,
     mut cards: Query<(Entity, &mut Card, &mut Transform)>,
 ) {
     // Clamp so a hitch can't make the springs explode.
@@ -444,7 +577,7 @@ fn animate_cards(
         let tilt_target = (pointer_target - 0.5) * 2.0 * MAX_TILT;
 
         let pos_target = if is_focused {
-            FOCUS_POS
+            layout.focus_pos
         } else if pushed_back {
             card.home - Vec3::Z * 1.5
         } else if hovered_uv.is_some() {
@@ -502,5 +635,12 @@ fn update_label(
         .map_or("", |card| card.foil.name());
     if label.0 != name {
         label.0 = name.to_string();
+    }
+}
+
+fn update_hint(pointer: Res<PointerInput>, mut hint: Single<&mut Text, With<HintText>>) {
+    let text = if pointer.touch { TOUCH_HINT } else { MOUSE_HINT };
+    if hint.0 != text {
+        hint.0 = text.to_string();
     }
 }
