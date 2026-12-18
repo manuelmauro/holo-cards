@@ -12,7 +12,7 @@
 //! - `HOLO_BENCH_SIZE=WxH`: render size in pixels (default 3200x1800).
 //! - `HOLO_BENCH_SECS`: seconds to measure, after a warm-up (default 10).
 //! - `HOLO_BENCH_CARD`: the card `focus` inspects (default 2).
-//! - `HOLO_BENCH_OFF=bloom,msaa,materials`: switch parts off to see what they
+//! - `HOLO_BENCH_OFF=bloom,materials`: switch parts off to see what they
 //!   cost. `materials` stops the per-frame material updates (the foil then no
 //!   longer follows the card).
 //!
@@ -145,9 +145,6 @@ pub fn off(part: &str) -> bool {
 fn switch_off(mut commands: Commands, camera: Single<Entity, With<Camera3d>>) {
     if off("bloom") {
         commands.entity(*camera).remove::<bevy::post_process::bloom::Bloom>();
-    }
-    if off("msaa") {
-        commands.entity(*camera).insert(Msaa::Off);
     }
 }
 

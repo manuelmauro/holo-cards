@@ -170,6 +170,14 @@ struct Layout {
     ink: f32,
 }
 
+// The card's coverage. The outline gets a slightly wider ramp than other
+// shapes and is inset so the ramp lies entirely inside the quad (the quad's
+// own edge is hard): that keeps tilted edges smooth without MSAA.
+fn card_alpha(q: vec2<f32>, aa: f32) -> f32 {
+    let ramp = aa * 1.6;
+    return fill(sd_round_box(q, HALF - vec2<f32>(0.5 * ramp), 0.13), ramp);
+}
+
 // A line of fake text: glyph-sized bars with word gaps. `y` is the baseline.
 fn text_line(q: vec2<f32>, x0: f32, y: f32, width: f32, h: f32, seed: f32, aa: f32) -> f32 {
     let lx = q.x - x0;
@@ -193,6 +201,9 @@ fn text_line(q: vec2<f32>, x0: f32, y: f32, width: f32, h: f32, seed: f32, aa: f
 // areas foil should not wash out.
 fn energy_symbol(q: vec2<f32>, center: vec2<f32>, r: f32, color: vec3<f32>, col: ptr<function, vec3<f32>>, protect: ptr<function, f32>, aa: f32) {
     let p = q - center;
+    if (sd_circle(p, r * 1.15) > aa) {
+        return;
+    }
     let disc = fill(sd_circle(p, r), aa);
     let rim = fill(abs(sd_circle(p, r)) - r * 0.12, aa);
     let mark = fill(sd_star5(p, r * 0.55, 0.45), aa);
@@ -243,6 +254,11 @@ fn art(p: vec2<f32>, look: vec2<f32>, aa: f32) -> vec3<f32> {
     let shadow = exp(-pow(length((pc - vec2<f32>(0.0, 0.43)) * vec2<f32>(1.0, 4.5)) * 2.6, 2.0));
     c *= 1.0 - 0.35 * shadow;
 
+    // Everything below draws the creature; skip pixels well away from it.
+    if (length(pc - vec2<f32>(0.05, 0.0)) > 0.66) {
+        return c;
+    }
+
     let light = clamp(0.75 + 1.1 * dot(normalize(pc - vec2<f32>(0.0, -0.05) + vec2<f32>(0.0001)), vec2<f32>(-0.6, -0.8)) * smoothstep(-0.3, 0.0, d), 0.6, 1.15);
     var creature = body_color * light;
     let belly = fill(sd_circle((pc - vec2<f32>(0.0, 0.16)) * vec2<f32>(1.0, 0.8), 0.17), aa);
@@ -271,8 +287,7 @@ fn front_layout(q: vec2<f32>, look: vec2<f32>, aa: f32) -> Layout {
     let frame_color = card.frame_color.rgb;
     let seed = card.seed;
 
-    let d_card = sd_round_box(q, HALF, 0.13);
-    l.alpha = fill(d_card, aa);
+    l.alpha = card_alpha(q, aa);
 
     // Border.
     let d_body = sd_round_box(q, HALF - vec2<f32>(0.11), 0.07);
@@ -288,30 +303,45 @@ fn front_layout(q: vec2<f32>, look: vec2<f32>, aa: f32) -> Layout {
     var symbols = 0.0;
     let ink_color = vec3<f32>(0.13, 0.12, 0.14);
 
+    // Each part of the layout only runs for the pixels in its horizontal band,
+    // so a pixel pays for one or two parts instead of all of them.
+
     // Name bar: name on the left, HP and type symbol on the right.
-    let name = text_line(q, -1.04, -1.44, 1.0, 0.13, seed, aa);
-    let hp = text_line(q, 0.45, -1.44, 0.34, 0.11, seed + 3.0, aa);
-    ink = max(ink, max(name, hp));
-    energy_symbol(q, vec2<f32>(0.98, -1.50), 0.085, hsv(fract(seed * 0.173 + 0.05), 0.75, 0.9), &col, &symbols, aa);
+    if (q.y < -1.3) {
+        let name = text_line(q, -1.04, -1.44, 1.0, 0.13, seed, aa);
+        let hp = text_line(q, 0.45, -1.44, 0.34, 0.11, seed + 3.0, aa);
+        ink = max(ink, max(name, hp));
+        energy_symbol(q, vec2<f32>(0.98, -1.50), 0.085, hsv(fract(seed * 0.173 + 0.05), 0.75, 0.9), &col, &symbols, aa);
+    }
 
     // Art window and its metallic inner frame.
     let pa = q - ART_CENTER;
     let d_art = sd_round_box(pa, ART_HALF, 0.02);
-    let window_frame = fill(d_art - 0.04, aa) - fill(d_art, aa);
-    l.art = fill(d_art, aa);
     let metal = mix(vec3<f32>(0.62, 0.62, 0.66), vec3<f32>(0.98, 0.97, 0.92), 0.5 + 0.5 * sin(q.x * 3.0 + q.y * 2.0));
-    col = mix(col, metal, window_frame);
-    col = mix(col, art(pa, look, aa), l.art);
+    l.art = 0.0;
+    if (d_art < 0.04 + aa) {
+        let window_frame = fill(d_art - 0.04, aa) - fill(d_art, aa);
+        l.art = fill(d_art, aa);
+        col = mix(col, metal, window_frame);
+        if (l.art > 0.0) {
+            col = mix(col, art(pa, look, aa), l.art);
+        }
+    }
 
     // Info strip under the art.
-    let strip = fill(sd_round_box(q - vec2<f32>(0.0, 0.215), vec2<f32>(0.92, 0.045), 0.04), aa);
-    col = mix(col, mix(frame_color, metal, 0.5), strip);
-    ink = max(ink, text_line(q, -0.75, 0.24, 1.5, 0.05, seed + 5.0, aa));
+    if (abs(q.y - 0.215) < 0.1) {
+        let strip = fill(sd_round_box(q - vec2<f32>(0.0, 0.215), vec2<f32>(0.92, 0.045), 0.04), aa);
+        col = mix(col, mix(frame_color, metal, 0.5), strip);
+        ink = max(ink, text_line(q, -0.75, 0.24, 1.5, 0.05, seed + 5.0, aa));
+    }
 
     // Two attacks: cost, name, damage, description.
     let attack_color = hsv(fract(seed * 0.173 + 0.05), 0.75, 0.9);
     for (var a = 0; a < 2; a++) {
         let y = 0.52 + f32(a) * 0.52;
+        if (q.y < y - 0.12 || q.y > y + 0.23) {
+            continue;
+        }
         energy_symbol(q, vec2<f32>(-0.98, y), 0.075, attack_color, &col, &symbols, aa);
         if (a == 1) {
             energy_symbol(q, vec2<f32>(-0.80, y), 0.075, vec3<f32>(0.85, 0.85, 0.82), &col, &symbols, aa);
@@ -323,13 +353,15 @@ fn front_layout(q: vec2<f32>, look: vec2<f32>, aa: f32) -> Layout {
     }
 
     // Divider, weakness / resistance / retreat, flavour text.
-    let divider = fill(abs(q.y - 1.25) - 0.006, aa) * step(abs(q.x), 1.02);
-    ink = max(ink, divider * 0.6);
-    ink = max(ink, text_line(q, -1.0, 1.36, 0.3, 0.05, seed + 7.0, aa));
-    ink = max(ink, text_line(q, -0.2, 1.36, 0.3, 0.05, seed + 8.0, aa));
-    ink = max(ink, text_line(q, 0.6, 1.36, 0.3, 0.05, seed + 9.0, aa));
-    ink = max(ink, text_line(q, -0.1, 1.48, 1.1, 0.045, seed + 10.0, aa) * 0.8);
-    ink = max(ink, text_line(q, -0.1, 1.55, 0.8, 0.045, seed + 11.0, aa) * 0.8);
+    if (q.y > 1.2) {
+        let divider = fill(abs(q.y - 1.25) - 0.006, aa) * step(abs(q.x), 1.02);
+        ink = max(ink, divider * 0.6);
+        ink = max(ink, text_line(q, -1.0, 1.36, 0.3, 0.05, seed + 7.0, aa));
+        ink = max(ink, text_line(q, -0.2, 1.36, 0.3, 0.05, seed + 8.0, aa));
+        ink = max(ink, text_line(q, 0.6, 1.36, 0.3, 0.05, seed + 9.0, aa));
+        ink = max(ink, text_line(q, -0.1, 1.48, 1.1, 0.045, seed + 10.0, aa) * 0.8);
+        ink = max(ink, text_line(q, -0.1, 1.55, 0.8, 0.045, seed + 11.0, aa) * 0.8);
+    }
     col = mix(col, ink_color, ink * (1.0 - l.frame));
 
     l.color = col;
@@ -401,7 +433,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var sparkle = vec3<f32>(0.0);
 
     if (card.variant == BACK) {
-        alpha = fill(sd_round_box(q, HALF, 0.13), aa);
+        alpha = card_alpha(q, aa);
         let border = 1.0 - fill(sd_round_box(q, HALF - vec2<f32>(0.14), 0.06), aa);
         let r = length(q / HALF);
         let angle = atan2(q.y, q.x);
@@ -428,6 +460,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         switch card.variant {
             case REGULAR_HOLO: {
                 // Vertical rainbow pillars over the art only.
+                if (l.art <= 0.0) {
+                    break;
+                }
                 let tt = uv.x * 1.4 - uv.y * 0.35 + look.x * 2.5 + look.y * 0.8;
                 var foil = sunpillar(tt * 2.0);
                 let pillars = 0.5 + 0.5 * sin((uv.x + look.x * 0.6) * 55.0);
@@ -445,10 +480,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 let metal = mix(col, vec3<f32>(luma(col)) * vec3<f32>(0.92, 0.95, 1.0), 0.5);
                 col = mix(col, metal, mask * 0.6);
                 col = mix(col, color_dodge(col, foil * (0.3 + 0.35 * shine)), mask * (0.4 + 0.6 * off_center));
-                sparkle = glitter(q, look, 30.0, 0.5, aa) * mask;
+                if (mask > 0.0) {
+                    sparkle = glitter(q, look, 30.0, 0.5, aa) * mask;
+                }
             }
             case COSMOS: {
                 // Nebula and parallax stars blended into the art.
+                if (l.art <= 0.0) {
+                    break;
+                }
                 let pa = q - ART_CENTER;
                 let neb_p = pa * 1.6 + look * 0.4;
                 let n1 = fbm(neb_p + card.seed);

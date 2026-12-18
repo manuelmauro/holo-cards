@@ -272,6 +272,7 @@ fn main() {
                 update_materials,
                 update_label,
                 update_hint,
+                drop_bloom_on_phones,
             )
                 .chain(),
         )
@@ -294,6 +295,8 @@ fn setup_scene(
         // Linear tonemapping keeps the colours as designed; values above 1 (glare,
         // glitter) still feed the bloom.
         Tonemapping::Linear,
+        // The card shader smooths its own edges, so MSAA would only add cost.
+        Msaa::Off,
         Bloom {
             intensity: 0.12,
             ..Bloom::NATURAL
@@ -653,5 +656,19 @@ fn update_hint(pointer: Res<PointerInput>, mut hint: Single<&mut Text, With<Hint
     };
     if hint.0 != text {
         hint.0 = text.to_string();
+    }
+}
+
+/// Bloom costs a millisecond or more a frame however small the screen, which a
+/// phone feels. On a touch screen or a small viewport, do without it.
+fn drop_bloom_on_phones(
+    mut commands: Commands,
+    layout: Res<Layout>,
+    pointer: Res<PointerInput>,
+    camera: Single<Entity, (With<Camera3d>, With<Bloom>)>,
+) {
+    let small = layout.size != Vec2::ZERO && layout.size.min_element() < 600.0;
+    if pointer.touch || small {
+        commands.entity(*camera).remove::<Bloom>();
     }
 }

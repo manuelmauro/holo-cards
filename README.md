@@ -49,6 +49,18 @@ HOLO_CAPTURE=shot.png HOLO_FOCUS=0 HOLO_POINTER=0,0.85,0.2 cargo run
 `HOLO_POINTER=i,u,v` puts a fake pointer on card `i` at UV `(u, v)`. `HOLO_FOCUS=i`
 inspects card `i`. `HOLO_FLIP=i` flips card `i`.
 
+## Benchmark
+
+`src/bench.rs` runs without a window, renders offscreen, sweeps a fake pointer and
+prints frame-time statistics (it waits for the GPU each frame, so they include its work):
+
+```sh
+HOLO_BENCH=grid HOLO_BENCH_SIZE=3840x2160 cargo run --release
+```
+
+`HOLO_BENCH` is `idle`, `grid` or `focus` (`HOLO_BENCH_CARD=i` picks the card).
+`HOLO_BENCH_OFF=bloom,materials` switches those off to see what they cost.
+
 ## Layout
 
 - `src/main.rs`: scene, picking (ray against each card's resting plane), springs and input.
