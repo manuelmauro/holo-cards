@@ -43,6 +43,10 @@ const GRID_MARGIN: f32 = 1.3;
 const FOCUS_FILL: f32 = 0.62;
 /// A touch that moves less than this (logical pixels) before lifting is a tap.
 const TAP_SLOP: f32 = 12.0;
+/// How far a grabbed card tilts at most when dragged up or down (radians).
+const MAX_GRAB_TILT: f32 = 0.7;
+/// How far ahead a flick carries a released card's turn (seconds of its speed).
+const FLICK_TIME: f32 = 0.15;
 
 /// The foil treatments, after the ones in `pokemon-cards-css`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -189,7 +193,8 @@ pub struct Card {
     home: Vec3,
     front: Handle<CardMaterial>,
     back: Handle<CardMaterial>,
-    flipped: bool,
+    /// The turn the card rests at: a multiple of π, odd when it shows its back.
+    pub turn_home: f32,
     pos: Spring<Vec3>,
     tilt: Spring<Vec2>,
     pointer: Spring<Vec2>,
@@ -205,6 +210,33 @@ pub struct CardFocus {
     /// The hovered card and the pointer's UV on it.
     pub hovered: Option<(Entity, Vec2)>,
     pub focused: Option<Entity>,
+    /// The card a finger is holding.
+    grab: Option<Grab>,
+}
+
+/// A card held by a finger. It turns with the finger as if picked up: a drag
+/// across half its width turns it a quarter, and a drag up or down tilts it.
+struct Grab {
+    entity: Entity,
+    /// The card's resting turn when it was grabbed.
+    turn_home: f32,
+    /// Radians of turn per logical pixel of drag, from the card's size on screen.
+    radians_per_px: f32,
+    /// How far the finger has moved since it touched down.
+    drag: Vec2,
+    /// The finger's horizontal speed, in pixels per second.
+    speed: f32,
+}
+
+impl Grab {
+    fn turn(&self) -> f32 {
+        self.turn_home + self.drag.x * self.radians_per_px
+    }
+
+    fn tilt(&self) -> f32 {
+        // Grows with the drag and eases into the limit rather than stopping dead.
+        MAX_GRAB_TILT * (self.drag.y * self.radians_per_px / MAX_GRAB_TILT).tanh()
+    }
 }
 
 /// Card positions and camera distance for the current viewport shape.
@@ -222,6 +254,12 @@ pub struct PointerInput {
     pub pressed: bool,
     /// The last input came from a touch screen.
     pub touch: bool,
+    /// A finger touched down this frame, at `position`.
+    pub touch_began: bool,
+    /// Where the held finger touched down.
+    pub touch_start: Option<Vec2>,
+    /// A finger lifted this frame (as a tap or not).
+    pub touch_ended: bool,
 }
 
 #[derive(Component)]
@@ -334,7 +372,7 @@ fn setup_scene(
                     home,
                     front: front.clone(),
                     back: back.clone(),
-                    flipped: false,
+                    turn_home: 0.0,
                     pos: Spring::new(home, Vec3::ZERO),
                     tilt: Spring::new(Vec2::ZERO, Vec2::ZERO),
                     pointer: Spring::new(Vec2::splat(0.5), Vec2::ZERO),
@@ -395,7 +433,7 @@ fn setup_ui(mut commands: Commands) {
 const MOUSE_HINT: &str =
     "Hover to tilt  |  Click to inspect  |  Right-click or F to flip  |  Esc to put back";
 const TOUCH_HINT: &str =
-    "Drag to tilt  |  Tap to inspect  |  Tap again to flip  |  Tap outside to put back";
+    "Drag a card to turn it over  |  Tap to inspect  |  Tap again to put it back";
 
 /// Lays the cards out for the viewport's shape (three columns when wide, two
 /// when tall), moves the camera so the grid fits, and picks where an
@@ -445,8 +483,8 @@ fn layout_cards(
     }
 }
 
-/// Turns mouse and touch into one pointer. A finger on the screen acts like a
-/// hovering mouse; a short touch that barely moved is a click.
+/// Turns mouse and touch into one pointer. A short touch that barely moved is
+/// a click; a longer one grabs the card under it (see `update_grab`).
 fn read_pointer(
     window: Single<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -458,9 +496,13 @@ fn read_pointer(
         .iter_just_released()
         .find(|touch| touch.distance().length() < TAP_SLOP);
 
-    if held.is_some() || touches.iter_just_released().next().is_some() {
+    let released = touches.iter_just_released().next();
+    pointer.touch_began = touches.iter_just_pressed().next().is_some();
+    pointer.touch_start = held.map(|touch| touch.start_position());
+    pointer.touch_ended = released.is_some();
+    if held.is_some() || released.is_some() {
         pointer.touch = true;
-        pointer.position = held.or(tap).map(|touch| touch.position());
+        pointer.position = held.or(tap).or(released).map(|touch| touch.position());
         pointer.pressed = tap.is_some();
         return;
     }
@@ -493,8 +535,10 @@ pub fn pick_card(
     let mut best: Option<(f32, Entity, Vec2)> = None;
     if let Some(ray) = ray {
         for (entity, card) in &cards {
-            // While a card is inspected, only it reacts.
-            if focus.focused.is_some_and(|f| f != entity) {
+            // While a card is inspected or held, only it reacts.
+            if focus.focused.is_some_and(|f| f != entity)
+                || focus.grab.as_ref().is_some_and(|g| g.entity != entity)
+            {
                 continue;
             }
             let center = card.pos.value;
@@ -513,23 +557,18 @@ pub fn pick_card(
 }
 
 pub fn handle_input(
+    time: Res<Time>,
     pointer: Res<PointerInput>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    camera: Single<(&Camera, &GlobalTransform)>,
     mut focus: ResMut<CardFocus>,
     mut cards: Query<&mut Card>,
 ) {
     let hovered = focus.hovered.map(|(entity, _)| entity);
+    update_grab(&time, &pointer, *camera, &mut focus, &mut cards);
 
-    // On touch there is no right button: tapping the inspected card flips it.
-    if pointer.pressed
-        && pointer.touch
-        && let Some(entity) = focus.focused.filter(|f| hovered == Some(*f))
-    {
-        if let Ok(mut card) = cards.get_mut(entity) {
-            card.flipped = !card.flipped;
-        }
-    } else if pointer.pressed {
+    if pointer.pressed {
         match (focus.focused, hovered) {
             (None, Some(entity)) => {
                 focus.focused = Some(entity);
@@ -549,13 +588,65 @@ pub fn handle_input(
         && let Some(entity) = hovered.or(focus.focused)
         && let Ok(mut card) = cards.get_mut(entity)
     {
-        card.flipped = !card.flipped;
+        card.turn_home += PI;
+    }
+}
+
+/// Grabs the card a finger touches down on, follows the drag, and on release
+/// lets the card settle on whichever side the turn (plus any flick) is nearest.
+fn update_grab(
+    time: &Time,
+    pointer: &PointerInput,
+    (camera, camera_transform): (&Camera, &GlobalTransform),
+    focus: &mut CardFocus,
+    cards: &mut Query<&mut Card>,
+) {
+    if pointer.touch_began
+        && let Some((entity, _)) = focus.hovered
+        && let Ok(card) = cards.get(entity)
+    {
+        // The card's half-width on screen sets the scale: dragging that far
+        // turns it a quarter, as if the finger were holding its edge.
+        let center = card.pos.value;
+        let edge = center + Vec3::X * CARD_W / 2.0;
+        let half_width_px = camera
+            .world_to_viewport(camera_transform, center)
+            .ok()
+            .zip(camera.world_to_viewport(camera_transform, edge).ok())
+            .map_or(100.0, |(a, b)| a.distance(b).max(20.0));
+        focus.grab = Some(Grab {
+            entity,
+            turn_home: card.turn_home,
+            radians_per_px: (PI / 2.0) / half_width_px,
+            drag: Vec2::ZERO,
+            speed: 0.0,
+        });
+    }
+
+    let Some(grab) = focus.grab.as_mut() else {
+        return;
+    };
+    if let (Some(position), Some(start)) = (pointer.position, pointer.touch_start) {
+        let drag = position - start;
+        let dt = time.delta_secs().max(1e-3);
+        let speed = (drag.x - grab.drag.x) / dt;
+        // Smoothed, so one uneven frame doesn't decide the flick.
+        grab.speed += (speed - grab.speed) * 0.5;
+        grab.drag = drag;
+    }
+    if pointer.touch_ended || pointer.touch_start.is_none() {
+        let grab = focus.grab.take().expect("grab checked above");
+        if let Ok(mut card) = cards.get_mut(grab.entity) {
+            let flick = grab.speed * grab.radians_per_px * FLICK_TIME;
+            card.turn_home = ((grab.turn() + flick) / PI).round() * PI;
+        }
     }
 }
 
 fn animate_cards(
     time: Res<Time>,
     focus: Res<CardFocus>,
+    pointer: Res<PointerInput>,
     layout: Res<Layout>,
     mut cards: Query<(Entity, &mut Card, &mut Transform)>,
 ) {
@@ -564,15 +655,19 @@ fn animate_cards(
     let t = time.elapsed_secs();
 
     for (entity, mut card, mut transform) in &mut cards {
+        let grab = focus.grab.as_ref().filter(|grab| grab.entity == entity);
+        // A finger only moves the card it holds, not the ones it passes over.
         let hovered_uv = focus
             .hovered
             .filter(|(hovered, _)| *hovered == entity)
+            .filter(|_| !pointer.touch || grab.is_some())
             .map(|(_, uv)| uv);
         let is_focused = focus.focused == Some(entity);
         let pushed_back = focus.focused.is_some() && !is_focused;
 
         let (pointer_target, hover_target) = match hovered_uv {
             Some(uv) => (uv, 1.0),
+            None if grab.is_some() => (card.pointer.value, 1.0),
             // An inspected card sways gently on its own so the foil keeps moving.
             None if is_focused => (
                 Vec2::new(0.5 + 0.3 * (t * 0.7).sin(), 0.5 + 0.2 * (t * 0.9).cos()),
@@ -580,24 +675,35 @@ fn animate_cards(
             ),
             None => (Vec2::splat(0.5), 0.0),
         };
-        // The card turns its face toward the pointer: that side moves away.
-        let tilt_target = (pointer_target - 0.5) * 2.0 * MAX_TILT;
+        let tilt_target = match grab {
+            // A held card tilts with the finger's vertical drag.
+            Some(grab) => Vec2::new(0.0, grab.tilt()),
+            // Under a mouse, the card turns its face toward the pointer: that
+            // side moves away.
+            None => (pointer_target - 0.5) * 2.0 * MAX_TILT,
+        };
 
         let pos_target = if is_focused {
             layout.focus_pos
         } else if pushed_back {
             card.home - Vec3::Z * 1.5
-        } else if hovered_uv.is_some() {
+        } else if hovered_uv.is_some() || grab.is_some() {
             card.home + Vec3::Z * 0.35
         } else {
             card.home
         };
-        let turn_target = if card.flipped { PI } else { 0.0 };
 
         card.pointer.step(pointer_target, 260.0, 26.0, dt);
         card.tilt.step(tilt_target, 140.0, 15.0, dt);
         card.pos.step(pos_target, 70.0, 14.0, dt);
-        card.turn.step(turn_target, 45.0, 10.0, dt);
+        match grab {
+            // Stiff while held, so the card keeps up with the finger.
+            Some(grab) => card.turn.step(grab.turn(), 400.0, 40.0, dt),
+            None => {
+                let home = card.turn_home;
+                card.turn.step(home, 45.0, 10.0, dt);
+            }
+        }
         let ease = 1.0 - (-dt * 8.0).exp();
         card.hover += (hover_target - card.hover) * ease;
         card.dim += (if pushed_back { 1.0 } else { 0.0 } - card.dim) * ease;

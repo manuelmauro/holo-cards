@@ -11,6 +11,8 @@
 //! - `HOLO_FOCUS=i`: inspect card `i`.
 //! - `HOLO_FLIP=i`: flip card `i`.
 
+use std::f32::consts::PI;
+
 use bevy::{
     camera::RenderTarget,
     prelude::*,
@@ -109,7 +111,7 @@ fn drive_capture(
         if let Some(i) = capture.flip {
             for (_, mut card) in &mut cards {
                 if card.index == i {
-                    card.flipped = true;
+                    card.turn_home = PI;
                 }
             }
         }

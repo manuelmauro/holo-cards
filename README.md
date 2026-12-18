@@ -25,6 +25,12 @@ cargo run --release
 - **Click**: inspect it up close (click again or press **Esc** to put it back).
 - **Right-click** or **F**: flip it over.
 
+On a touch screen:
+
+- **Drag** a card: it turns with your finger, as if you had picked it up. Drag or
+  flick it far enough and it lands on its other side.
+- **Tap**: inspect it up close (tap again to put it back).
+
 ## Web build
 
 The live demo is built and deployed to GitHub Pages by `.github/workflows/pages.yml`

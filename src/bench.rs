@@ -144,7 +144,9 @@ pub fn off(part: &str) -> bool {
 
 fn switch_off(mut commands: Commands, camera: Single<Entity, With<Camera3d>>) {
     if off("bloom") {
-        commands.entity(*camera).remove::<bevy::post_process::bloom::Bloom>();
+        commands
+            .entity(*camera)
+            .remove::<bevy::post_process::bloom::Bloom>();
     }
 }
 
