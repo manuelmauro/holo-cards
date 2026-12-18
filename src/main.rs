@@ -8,6 +8,7 @@
 //! Controls: hover to tilt, left-click to inspect a card (click again or Esc
 //! to put it back), right-click or `F` to flip.
 
+mod bench;
 mod capture;
 
 use std::f32::consts::{PI, TAU};
@@ -230,28 +231,30 @@ struct CardLabel;
 struct HintText;
 
 fn main() {
+    let default_plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Holo Cards".into(),
+                resolution: WindowResolution::new(1600, 900),
+                // On the web, draw into the page's canvas and follow its size.
+                canvas: Some("#bevy".into()),
+                fit_canvas_to_parent: true,
+                prevent_default_event_handling: true,
+                ..default()
+            }),
+            ..default()
+        })
+        // A static host has no `.meta` files: don't request them.
+        .set(AssetPlugin {
+            meta_check: AssetMetaCheck::Never,
+            ..default()
+        });
     App::new()
         .add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Holo Cards".into(),
-                        resolution: WindowResolution::new(1600, 900),
-                        // On the web, draw into the page's canvas and follow its size.
-                        canvas: Some("#bevy".into()),
-                        fit_canvas_to_parent: true,
-                        prevent_default_event_handling: true,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                // A static host has no `.meta` files: don't request them.
-                .set(AssetPlugin {
-                    meta_check: AssetMetaCheck::Never,
-                    ..default()
-                }),
+            bench::adjust_plugins(default_plugins),
             MaterialPlugin::<CardMaterial>::default(),
             capture::CapturePlugin,
+            bench::BenchPlugin,
         ))
         .insert_resource(ClearColor(Color::srgb(0.03, 0.03, 0.05)))
         .init_resource::<CardFocus>()
@@ -388,7 +391,8 @@ fn setup_ui(mut commands: Commands) {
 
 const MOUSE_HINT: &str =
     "Hover to tilt  |  Click to inspect  |  Right-click or F to flip  |  Esc to put back";
-const TOUCH_HINT: &str = "Drag to tilt  |  Tap to inspect  |  Tap again to flip  |  Tap outside to put back";
+const TOUCH_HINT: &str =
+    "Drag to tilt  |  Tap to inspect  |  Tap again to flip  |  Tap outside to put back";
 
 /// Lays the cards out for the viewport's shape (three columns when wide, two
 /// when tall), moves the camera so the grid fits, and picks where an
@@ -608,6 +612,9 @@ fn update_materials(
     cards: Query<(&Card, &Transform)>,
     mut materials: ResMut<Assets<CardMaterial>>,
 ) {
+    if bench::off("materials") {
+        return;
+    }
     for (card, transform) in &cards {
         let right = transform.rotation * Vec3::X;
         let up = transform.rotation * Vec3::Y;
@@ -639,7 +646,11 @@ fn update_label(
 }
 
 fn update_hint(pointer: Res<PointerInput>, mut hint: Single<&mut Text, With<HintText>>) {
-    let text = if pointer.touch { TOUCH_HINT } else { MOUSE_HINT };
+    let text = if pointer.touch {
+        TOUCH_HINT
+    } else {
+        MOUSE_HINT
+    };
     if hint.0 != text {
         hint.0 = text.to_string();
     }

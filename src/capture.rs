@@ -118,7 +118,9 @@ fn drive_capture(
     if capture.shot_frame.is_none() && time.elapsed_secs() > SETTLE_SECS {
         capture.shot_frame = Some(capture.frame);
         commands
-            .spawn(Screenshot::image(capture.target.clone().expect("render target")))
+            .spawn(Screenshot::image(
+                capture.target.clone().expect("render target"),
+            ))
             .observe(save_to_disk(capture.path.clone()));
     }
     if capture.shot_frame.is_some_and(|f| capture.frame == f + 20) {
