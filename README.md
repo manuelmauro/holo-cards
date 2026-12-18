@@ -1,0 +1,40 @@
+# Holo Cards
+
+A proof of concept of holographic trading cards in [Bevy](https://bevy.org) 0.20,
+inspired by [simeydotme/pokemon-cards-css](https://github.com/simeydotme/pokemon-cards-css).
+
+The CSS project fakes depth with stacked gradients, blend modes and a pointer-driven
+tilt. Here the cards are real 3D quads, and one fragment shader
+(`assets/shaders/holo_card.wesl`) builds the same layers procedurally: the rainbow
+"sunpillar" bands, glitter, shine bands, glare, color-dodge and overlay blending.
+The foil moves with the actual view direction in card space, so tilting, flipping
+and the camera all change it, as on a real card.
+
+Six foils: Regular Holo, Reverse Holo, Cosmos, Rainbow Rare, Secret Gold and Radiant.
+The art and the text are procedural placeholders, so there are no image assets.
+
+## Run
+
+```sh
+cargo run --release
+```
+
+- **Hover** a card: it tilts toward the pointer and the glare follows.
+- **Click**: inspect it up close (click again or press **Esc** to put it back).
+- **Right-click** or **F**: flip it over.
+
+## Screenshots without a mouse
+
+`src/capture.rs` renders offscreen and saves a PNG, for checking the look from a script:
+
+```sh
+HOLO_CAPTURE=shot.png HOLO_FOCUS=0 HOLO_POINTER=0,0.85,0.2 cargo run
+```
+
+`HOLO_POINTER=i,u,v` puts a fake pointer on card `i` at UV `(u, v)`. `HOLO_FOCUS=i`
+inspects card `i`. `HOLO_FLIP=i` flips card `i`.
+
+## Layout
+
+- `src/main.rs`: scene, picking (ray against each card's resting plane), springs and input.
+- `assets/shaders/holo_card.wesl`: card art and the foil effects, one `case` per foil.
