@@ -69,5 +69,31 @@ HOLO_BENCH=grid HOLO_BENCH_SIZE=3840x2160 cargo run --release
 
 ## Layout
 
-- `src/main.rs`: scene, picking (ray against each card's resting plane), springs and input.
-- `assets/shaders/holo_card.wesl`: card art and the foil effects, one `case` per foil.
+Each module is a Bevy plugin for one part of the app, and every frame runs through the
+stages in `AppSystems` (`src/main.rs`) in order: layout, input, picking, gestures,
+animation, then presenting the result.
+
+```
+src/
+├── main.rs            app setup, plugins and the order of a frame's stages
+├── camera.rs          camera, tonemapping, bloom (dropped on phones)
+├── layout.rs          grid and camera distance for the viewport's shape
+├── ui.rs              card name and controls hint
+├── card/
+│   ├── mod.rs         the Card component, spawning, animation
+│   ├── foil.rs        the six foils: names, colours, shader ids
+│   ├── material.rs    the shader material and its per-frame uniforms
+│   └── spring.rs      damped springs for all motion
+├── input/
+│   ├── mod.rs         CardFocus: hovered, inspected and held cards
+│   ├── pointer.rs     mouse and touch as one pointer
+│   ├── picking.rs     the card under the pointer
+│   └── gestures.rs    clicks, keys, taps, and turning a card with a finger
+└── dev/
+    ├── bench.rs       HOLO_BENCH frame-time benchmark
+    └── capture.rs     HOLO_CAPTURE screenshots
+assets/shaders/holo_card.wesl   card art and the foil effects, one `case` per foil
+```
+
+`cargo test` covers the pure parts: the grid layout, springs, picking UVs and how a
+held card turns and settles.

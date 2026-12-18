@@ -22,7 +22,7 @@ use bevy::{
     },
 };
 
-use crate::{Card, CardFocus};
+use crate::{AppSystems, card::Card, input::CardFocus};
 
 /// Seconds to wait (pipelines compiling, springs settling) before the screenshot.
 const SETTLE_SECS: f32 = 6.0;
@@ -52,8 +52,8 @@ impl Plugin for CapturePlugin {
         .add_systems(
             Update,
             drive_capture
-                .after(crate::pick_card)
-                .before(crate::handle_input),
+                .after(AppSystems::Pick)
+                .before(AppSystems::Interact),
         );
     }
 }

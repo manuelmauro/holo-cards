@@ -39,7 +39,7 @@ use bevy::{
     },
 };
 
-use crate::{Card, CardFocus};
+use crate::{AppSystems, card::Card, input::CardFocus};
 
 const WARMUP_SECS: f32 = 3.0;
 
@@ -77,8 +77,8 @@ impl Plugin for BenchPlugin {
         .add_systems(
             Update,
             drive_bench
-                .after(crate::pick_card)
-                .before(crate::handle_input),
+                .after(AppSystems::Pick)
+                .before(AppSystems::Interact),
         );
         app.sub_app_mut(RenderApp)
             .insert_resource(gpu_wait)
@@ -107,7 +107,7 @@ fn wait_for_gpu(device: Res<RenderDevice>, wait: Res<GpuWait>) {
 }
 
 /// For a benchmark run: no window and no winit.
-pub fn adjust_plugins(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+pub fn adjust_default_plugins(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
     if std::env::var_os("HOLO_BENCH").is_none() {
         return plugins;
     }
