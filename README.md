@@ -13,7 +13,9 @@ The foil moves with the actual view direction in card space, so tilting, flippin
 and the camera all change it, as on a real card.
 
 Six foils: Regular Holo, Reverse Holo, Cosmos, Rainbow Rare, Secret Gold and Radiant.
-The art and the text are procedural placeholders, so there are no image assets.
+The art is drawn procedurally in the shader, so there are no image assets. The text
+(names, attacks, flavour text) is laid out with Bevy UI and drawn once at startup into
+a texture that the shader prints as ink, so the foil plays around it rather than over it.
 
 ## Run
 
@@ -46,7 +48,7 @@ python3 -m http.server -d site
 
 ## Screenshots without a mouse
 
-`src/capture.rs` renders offscreen and saves a PNG, for checking the look from a script:
+`src/dev/capture.rs` renders offscreen and saves a PNG, for checking the look from a script:
 
 ```sh
 HOLO_CAPTURE=shot.png HOLO_FOCUS=0 HOLO_POINTER=0,0.85,0.2 cargo run
@@ -57,7 +59,7 @@ inspects card `i`. `HOLO_FLIP=i` flips card `i`.
 
 ## Benchmark
 
-`src/bench.rs` runs without a window, renders offscreen, sweeps a fake pointer and
+`src/dev/bench.rs` runs without a window, renders offscreen, sweeps a fake pointer and
 prints frame-time statistics (it waits for the GPU each frame, so they include its work):
 
 ```sh
@@ -83,7 +85,11 @@ src/
 │   ├── mod.rs         the Card component, spawning, animation
 │   ├── foil.rs        the six foils: names, colours, shader ids
 │   ├── material.rs    the shader material and its per-frame uniforms
-│   └── spring.rs      damped springs for all motion
+│   ├── spring.rs      damped springs for all motion
+│   └── text/
+│       ├── mod.rs     the printed text: layout, drawn once into a texture
+│       ├── content.rs what each card says
+│       └── mipmap.rs  mipmaps for the text texture
 ├── input/
 │   ├── mod.rs         CardFocus: hovered, inspected and held cards
 │   ├── pointer.rs     mouse and touch as one pointer
@@ -93,7 +99,8 @@ src/
     ├── bench.rs       HOLO_BENCH frame-time benchmark
     └── capture.rs     HOLO_CAPTURE screenshots
 assets/shaders/holo_card.wesl   card art and the foil effects, one `case` per foil
+assets/fonts/                   Barlow Semi Condensed (SIL Open Font License, see OFL.txt)
 ```
 
-`cargo test` covers the pure parts: the grid layout, springs, picking UVs and how a
-held card turns and settles.
+`cargo test` covers the pure parts: the grid layout, springs, picking UVs, how a
+held card turns and settles, and the text mipmaps.

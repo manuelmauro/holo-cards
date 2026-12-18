@@ -1,6 +1,6 @@
 // Holographic card shader.
 //
-// Draws a procedural card (frame, art window, "text") and layers foil effects
+// Draws a procedural card (frame, art window, printed text) and layers foil effects
 // over it the way pokemon-cards-css layers its gradients: rainbow "sunpillar"
 // bands, glitter, shine bands and a glare, combined with colour-dodge / overlay
 // blends. The CSS version moves its layers with the pointer; here they move
@@ -25,9 +25,14 @@ struct CardUniform {
     seed: f32,
     variant: u32,
     dim: f32,
+    // This card's cell in the text atlas: UV offset, then size.
+    text_cell: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> card: CardUniform;
+// The printed text of every card, white on black; drawn by `text.rs`.
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var text_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var text_sampler: sampler;
 
 const CARD_SIZE: vec2<f32> = vec2<f32>(2.5, 3.5);
 const HALF: vec2<f32> = vec2<f32>(1.25, 1.75);
@@ -43,6 +48,12 @@ const BACK: u32 = 100u;
 // Art window, in card units (y down).
 const ART_CENTER: vec2<f32> = vec2<f32>(0.0, -0.62);
 const ART_HALF: vec2<f32> = vec2<f32>(1.06, 0.74);
+// Height of the first attack row and the step to the second; must match
+// `ATTACK_Y` in `text/mod.rs`.
+const ATTACK_Y: f32 = 0.45;
+const ATTACK_STEP: f32 = 0.43;
+// The line above weakness / resistance / retreat.
+const DIVIDER_Y: f32 = 1.27;
 
 // ---------------------------------------------------------------------------
 // Utilities
@@ -178,25 +189,6 @@ fn card_alpha(q: vec2<f32>, aa: f32) -> f32 {
     return fill(sd_round_box(q, HALF - vec2<f32>(0.5 * ramp), 0.13), ramp);
 }
 
-// A line of fake text: glyph-sized bars with word gaps. `y` is the baseline.
-fn text_line(q: vec2<f32>, x0: f32, y: f32, width: f32, h: f32, seed: f32, aa: f32) -> f32 {
-    let lx = q.x - x0;
-    let ly = q.y - y + h * 0.5;
-    if (lx < 0.0 || lx > width || abs(ly) > h * 0.5) {
-        return 0.0;
-    }
-    let pitch = h * 0.5;
-    let cell = floor(lx / pitch);
-    if (hash21(vec2<f32>(cell, seed)) < 0.15 || (cell + 1.0) * pitch > width) {
-        return 0.0;
-    }
-    // Mostly x-height letters with the odd ascender.
-    let gh = h * select(0.62, 0.95, hash21(vec2<f32>(cell + 11.0, seed)) > 0.82);
-    let fx = (fract(lx / pitch) - 0.5) * pitch;
-    let d = sd_round_box(vec2<f32>(fx, ly - (h - gh) * 0.5), vec2<f32>(pitch * 0.3, gh * 0.5), pitch * 0.2);
-    return fill(d, aa);
-}
-
 // A type symbol: coloured disc with a star. `protect` collects the printed
 // areas foil should not wash out.
 fn energy_symbol(q: vec2<f32>, center: vec2<f32>, r: f32, color: vec3<f32>, col: ptr<function, vec3<f32>>, protect: ptr<function, f32>, aa: f32) {
@@ -299,18 +291,18 @@ fn front_layout(q: vec2<f32>, look: vec2<f32>, aa: f32) -> Layout {
     var col = mix(paper * 1.02, paper * 0.9, smoothstep(-1.7, 1.7, q.y));
     col = mix(col, frame_shade, l.frame);
 
-    var ink = 0.0;
+    // The text, read before any branching so the texture's mip level comes
+    // from smooth derivatives.
+    let text_uv = card.text_cell.xy + (q / CARD_SIZE + 0.5) * card.text_cell.zw;
+    var ink = textureSample(text_texture, text_sampler, text_uv).r;
     var symbols = 0.0;
     let ink_color = vec3<f32>(0.13, 0.12, 0.14);
 
     // Each part of the layout only runs for the pixels in its horizontal band,
     // so a pixel pays for one or two parts instead of all of them.
 
-    // Name bar: name on the left, HP and type symbol on the right.
+    // Name bar: the type symbol on the right, after the HP.
     if (q.y < -1.3) {
-        let name = text_line(q, -1.04, -1.44, 1.0, 0.13, seed, aa);
-        let hp = text_line(q, 0.45, -1.44, 0.34, 0.11, seed + 3.0, aa);
-        ink = max(ink, max(name, hp));
         energy_symbol(q, vec2<f32>(0.98, -1.50), 0.085, hsv(fract(seed * 0.173 + 0.05), 0.75, 0.9), &col, &symbols, aa);
     }
 
@@ -332,35 +324,25 @@ fn front_layout(q: vec2<f32>, look: vec2<f32>, aa: f32) -> Layout {
     if (abs(q.y - 0.215) < 0.1) {
         let strip = fill(sd_round_box(q - vec2<f32>(0.0, 0.215), vec2<f32>(0.92, 0.045), 0.04), aa);
         col = mix(col, mix(frame_color, metal, 0.5), strip);
-        ink = max(ink, text_line(q, -0.75, 0.24, 1.5, 0.05, seed + 5.0, aa));
     }
 
-    // Two attacks: cost, name, damage, description.
+    // Energy costs of the two attacks.
     let attack_color = hsv(fract(seed * 0.173 + 0.05), 0.75, 0.9);
     for (var a = 0; a < 2; a++) {
-        let y = 0.52 + f32(a) * 0.52;
-        if (q.y < y - 0.12 || q.y > y + 0.23) {
+        let y = ATTACK_Y + f32(a) * ATTACK_STEP;
+        if (abs(q.y - y) > 0.1) {
             continue;
         }
         energy_symbol(q, vec2<f32>(-0.98, y), 0.075, attack_color, &col, &symbols, aa);
         if (a == 1) {
             energy_symbol(q, vec2<f32>(-0.80, y), 0.075, vec3<f32>(0.85, 0.85, 0.82), &col, &symbols, aa);
         }
-        let s = seed + f32(a) * 17.0;
-        ink = max(ink, text_line(q, -0.55, y + 0.06, 0.95, 0.13, s, aa));
-        ink = max(ink, text_line(q, 0.72, y + 0.07, 0.3, 0.16, s + 1.0, aa));
-        ink = max(ink, text_line(q, -1.0, y + 0.20, 2.0, 0.055, s + 2.0, aa));
     }
 
-    // Divider, weakness / resistance / retreat, flavour text.
-    if (q.y > 1.2) {
-        let divider = fill(abs(q.y - 1.25) - 0.006, aa) * step(abs(q.x), 1.02);
+    // Divider above weakness / resistance / retreat.
+    if (abs(q.y - DIVIDER_Y) < 0.05) {
+        let divider = fill(abs(q.y - DIVIDER_Y) - 0.006, aa) * step(abs(q.x), 1.02);
         ink = max(ink, divider * 0.6);
-        ink = max(ink, text_line(q, -1.0, 1.36, 0.3, 0.05, seed + 7.0, aa));
-        ink = max(ink, text_line(q, -0.2, 1.36, 0.3, 0.05, seed + 8.0, aa));
-        ink = max(ink, text_line(q, 0.6, 1.36, 0.3, 0.05, seed + 9.0, aa));
-        ink = max(ink, text_line(q, -0.1, 1.48, 1.1, 0.045, seed + 10.0, aa) * 0.8);
-        ink = max(ink, text_line(q, -0.1, 1.55, 0.8, 0.045, seed + 11.0, aa) * 0.8);
     }
     col = mix(col, ink_color, ink * (1.0 - l.frame));
 

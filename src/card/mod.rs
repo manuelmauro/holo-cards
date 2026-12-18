@@ -3,6 +3,7 @@
 mod foil;
 mod material;
 mod spring;
+mod text;
 
 use std::f32::consts::PI;
 
@@ -11,6 +12,7 @@ use bevy::prelude::*;
 pub use foil::Foil;
 use material::{CardFaces, CardMaterial};
 use spring::Spring;
+use text::TextAtlas;
 
 use crate::{
     AppSystems,
@@ -29,10 +31,13 @@ pub struct CardPlugin;
 
 impl Plugin for CardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialPlugin::<CardMaterial>::default())
-            .add_systems(Startup, spawn_cards)
-            .add_systems(Update, animate_cards.in_set(AppSystems::Animate))
-            .add_systems(Update, material::sync_materials.in_set(AppSystems::Present));
+        app.add_plugins((
+            MaterialPlugin::<CardMaterial>::default(),
+            text::CardTextPlugin,
+        ))
+        .add_systems(Startup, spawn_cards)
+        .add_systems(Update, animate_cards.in_set(AppSystems::Animate))
+        .add_systems(Update, material::sync_materials.in_set(AppSystems::Present));
     }
 }
 
@@ -80,12 +85,14 @@ fn spawn_cards(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CardMaterial>>,
+    text: Res<TextAtlas>,
 ) {
     let quad = meshes.add(Rectangle::new(CARD_W, CARD_H));
 
     for (index, foil) in Foil::ALL.into_iter().enumerate() {
         let seed = index as f32 * 1.37 + 0.5;
-        let [front, back] = CardMaterial::faces(foil, seed).map(|m| materials.add(m));
+        let [front, back] = CardMaterial::faces(foil, seed, &text.image, text::atlas_cell(index))
+            .map(|m| materials.add(m));
 
         commands
             .spawn((

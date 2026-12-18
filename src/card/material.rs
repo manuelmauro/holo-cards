@@ -33,18 +33,29 @@ struct CardUniform {
     variant: u32,
     /// Darkens cards pushed into the background while another is inspected.
     dim: f32,
+    /// Where this card's text is in the text atlas: UV offset, then size.
+    text_cell: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct CardMaterial {
     #[uniform(0)]
     uniform: CardUniform,
+    /// The printed text of all the cards; see `text.rs`.
+    #[texture(1)]
+    #[sampler(2)]
+    pub(super) text: Handle<Image>,
 }
 
 impl CardMaterial {
-    /// The front and back of a card with this foil. `seed` varies the art and
-    /// the fake text between cards.
-    pub fn faces(foil: Foil, seed: f32) -> [CardMaterial; 2] {
+    /// The front and back of a card with this foil. `seed` varies the art
+    /// between cards; `text_cell` says where its text is in `text`.
+    pub fn faces(
+        foil: Foil,
+        seed: f32,
+        text: &Handle<Image>,
+        text_cell: Vec4,
+    ) -> [CardMaterial; 2] {
         let [frame, sky, ground] = foil.palette();
         let front = CardUniform {
             frame_color: frame.to_srgba().to_vec4(),
@@ -52,13 +63,17 @@ impl CardMaterial {
             ground_color: ground.to_srgba().to_vec4(),
             seed,
             variant: foil.shader_id(),
+            text_cell,
             ..default()
         };
         let back = CardUniform {
             variant: BACK_ID,
             ..front
         };
-        [front, back].map(|uniform| CardMaterial { uniform })
+        [front, back].map(|uniform| CardMaterial {
+            uniform,
+            text: text.clone(),
+        })
     }
 }
 
