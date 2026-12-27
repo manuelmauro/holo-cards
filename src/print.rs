@@ -34,6 +34,10 @@ const PAGE: u32 = 4096;
 const GUTTER: u32 = 8;
 /// Frames to wait after the text is laid out, so it has reached the image.
 const SETTLE_FRAMES: u32 = 3;
+/// How often a page that comes back blank is read again. Until the shader
+/// that draws text has compiled, which can take a phone seconds, nothing is
+/// drawn, and nothing says so.
+const RETRIES: u32 = 400;
 /// Keeps the text's camera from drawing anything else.
 const TEXT_LAYER: usize = 31;
 
@@ -276,6 +280,7 @@ struct Drawing {
     fonts: Vec<Handle<Font>>,
     settled: u32,
     requested: bool,
+    retries: u32,
 }
 
 /// Text that has to be laid out before the image is read back.
@@ -373,6 +378,7 @@ fn start(mut commands: Commands, mut atlas: ResMut<Atlas>, mut images: ResMut<As
         fonts,
         settled: 0,
         requested: false,
+        retries: 0,
     });
 }
 
@@ -458,14 +464,24 @@ fn request(
 }
 
 /// Turns the image read back into a page, and removes the camera, the UI
-/// and the render target.
+/// and the render target; or has it read again, if its text isn't on it yet.
 fn finish(
     readback: On<ReadbackComplete>,
     mut commands: Commands,
-    drawing: Res<Drawing>,
+    mut drawing: ResMut<Drawing>,
     mut atlas: ResMut<Atlas>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    // Every line has a font, so without any the page is meant to be blank.
+    if !drawing.fonts.is_empty() && is_black(&readback.data) {
+        if drawing.retries < RETRIES {
+            drawing.retries += 1;
+            drawing.settled = 0;
+            drawing.requested = false;
+            return;
+        }
+        warn!("the text of {} cards was never drawn", drawing.sheets.len());
+    }
     let page = images.add(page(&readback.data, drawing.size));
     let size = drawing.size.as_vec2();
     for (id, place) in &drawing.sheets {
@@ -481,6 +497,11 @@ fn finish(
     commands.entity(drawing.camera).despawn();
     commands.entity(drawing.root).despawn();
     commands.remove_resource::<Drawing>();
+}
+
+/// Whether nothing is drawn in an image of RGBA bytes.
+fn is_black(data: &[u8]) -> bool {
+    data.iter().step_by(4).all(|&red| red == 0)
 }
 
 /// A page, `size` in pixels, from the bytes of the image it was drawn in.
@@ -576,6 +597,41 @@ mod tests {
         let data = [row.clone(), row].concat();
         let image = page(&data, UVec2::new(2, 2));
         assert_eq!(image.data.unwrap()[..4], [255, 0, 255, 0]);
+    }
+
+    /// A page read before its text was drawn is read again, not kept.
+    #[test]
+    fn a_page_without_its_text_is_read_again() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Atlas>();
+        let id = SheetId(3);
+        let (camera, root) = (world.spawn_empty().id(), world.spawn_empty().id());
+        world.insert_resource(Drawing {
+            target: Handle::default(),
+            size: UVec2::ONE,
+            camera,
+            root,
+            sheets: vec![(id, Rect::new(0.0, 0.0, 1.0, 1.0))],
+            fonts: vec![Handle::default()],
+            settled: SETTLE_FRAMES,
+            requested: true,
+            retries: 0,
+        });
+        let entity = world.spawn_empty().observe(finish).id();
+
+        let data = vec![0, 0, 0, 255];
+        world.trigger(ReadbackComplete { entity, data });
+        world.flush();
+        assert!(!world.resource::<Atlas>().is_printed(id));
+        let drawing = world.resource::<Drawing>();
+        assert_eq!((drawing.requested, drawing.settled), (false, 0));
+
+        let data = vec![255, 255, 255, 255];
+        world.trigger(ReadbackComplete { entity, data });
+        world.flush();
+        assert!(world.resource::<Atlas>().is_printed(id));
+        assert!(!world.contains_resource::<Drawing>());
     }
 
     /// A sheet printed again before it is drawn is drawn once, as it was
