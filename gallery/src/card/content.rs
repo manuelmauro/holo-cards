@@ -1,4 +1,113 @@
-//! What is printed on each card.
+//! What is printed on each card, and where: the layout is in hundredths of
+//! the card's size in the world, from its centre, y down.
+
+use bevy::prelude::*;
+use holo_cards::{Area, Line, Sheet};
+
+use super::DESIGN;
+
+/// Pixels to a unit: enough for a card that fills most of a 4K screen.
+const SCALE: f32 = 4.0;
+
+/// The areas the shader draws in, by their numbers there.
+pub const REGIONS: [Area; 7] = [
+    // The art window.
+    Area::around(0.0, -62.0, 106.0, 74.0),
+    INFO,
+    // The line above weakness, resistance and retreat.
+    Area::around(0.0, 127.0, 102.0, 0.6),
+    // The type symbol, after the HP.
+    Area::around(98.0, -150.0, 8.5, 8.5),
+    // What the attacks cost: one symbol, then two.
+    Area::around(-98.0, ATTACK_Y[0], 7.5, 7.5),
+    Area::around(-98.0, ATTACK_Y[1], 7.5, 7.5),
+    Area::around(-80.0, ATTACK_Y[1], 7.5, 7.5),
+];
+
+/// Name bar, between the border and the art window.
+const NAME: Area = Area::new(-104.0, -162.0, 30.0, -138.0);
+/// HP, up to the type symbol.
+const HP: Area = Area::new(30.0, -162.0, 87.0, -138.0);
+/// The metal strip under the art.
+const INFO: Area = Area::new(-90.0, 17.0, 90.0, 26.0);
+/// The attacks' rows are centred on these heights.
+const ATTACK_Y: [f32; 2] = [45.0, 88.0];
+/// Weakness, resistance and retreat.
+const STATS_Y: f32 = 135.0;
+const FLAVOUR: Area = Area::new(-12.0, 142.0, 104.0, 163.0);
+const CREDIT: Area = Area::new(-104.0, 142.0, -20.0, 163.0);
+
+/// The faces the cards are printed in.
+#[derive(Resource)]
+pub struct Fonts {
+    regular: Handle<Font>,
+    bold: Handle<Font>,
+    italic: Handle<Font>,
+}
+
+impl FromWorld for Fonts {
+    fn from_world(world: &mut World) -> Self {
+        let assets = world.resource::<AssetServer>();
+        Self {
+            regular: assets.load("fonts/BarlowSemiCondensed-Medium.ttf"),
+            bold: assets.load("fonts/BarlowSemiCondensed-Bold.ttf"),
+            italic: assets.load("fonts/BarlowSemiCondensed-Italic.ttf"),
+        }
+    }
+}
+
+/// The text of card `index`.
+pub fn sheet(index: usize, fonts: &Fonts) -> Sheet {
+    let Fonts {
+        regular,
+        bold,
+        italic,
+    } = fonts;
+    let text = &CARDS[index];
+    let hp = Line::new(HP, bold, 6.5, "HP ").then(bold, 13.0, text.hp.to_string());
+    let mut sheet = Sheet::new(DESIGN, SCALE)
+        .line(Line::new(NAME, bold, 16.0, text.name).unbroken())
+        .line(hp.right().unbroken())
+        .line(
+            Line::new(INFO, italic, 5.0, text.info)
+                .centered()
+                .unbroken(),
+        );
+    for (attack, y) in text.attacks.iter().zip(ATTACK_Y) {
+        let name = Area::new(-62.0, y - 9.0, 62.0, y + 9.0);
+        let damage = Area::new(62.0, y - 10.0, 102.0, y + 10.0);
+        let what = Area::new(-102.0, y + 10.0, 102.0, y + 34.0);
+        sheet = sheet
+            .line(Line::new(name, bold, 11.5, attack.name).unbroken())
+            .line(
+                Line::new(damage, bold, 14.0, attack.damage)
+                    .right()
+                    .unbroken(),
+            )
+            .line(
+                Line::new(what, regular, 6.6, attack.text)
+                    .top()
+                    .height(1.12),
+            );
+    }
+    let stat = |left: f32, label: &str, value: String| {
+        let area = Area::new(left, STATS_Y - 5.0, left + 68.0, STATS_Y + 5.0);
+        Line::new(area, regular, 4.8, label)
+            .then(bold, 4.8, value)
+            .unbroken()
+    };
+    let credit = format!("Illus. Holo Cards\n{:03}/{:03}", index + 1, CARDS.len());
+    sheet
+        .line(stat(-102.0, "weakness  ", text.weakness.into()))
+        .line(stat(-34.0, "resistance  ", text.resistance.into()).centered())
+        .line(stat(34.0, "retreat  ", text.retreat.to_string()).right())
+        .line(
+            Line::new(FLAVOUR, italic, 4.6, text.flavour)
+                .top()
+                .height(1.12),
+        )
+        .line(Line::new(CREDIT, regular, 3.8, credit).top().height(1.12))
+}
 
 /// The words on one card, in the order they appear from top to bottom.
 pub struct CardText {

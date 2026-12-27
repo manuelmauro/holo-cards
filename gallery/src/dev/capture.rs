@@ -3,7 +3,7 @@
 //! Inactive unless `HOLO_CAPTURE` is set:
 //!
 //! ```sh
-//! HOLO_CAPTURE=shot.png HOLO_POINTER=0,0.8,0.2 cargo run
+//! HOLO_CAPTURE=shot.png HOLO_POINTER=0,0.8,0.2 cargo run -p gallery
 //! ```
 //!
 //! - `HOLO_CAPTURE`: PNG to write, after which the app exits.

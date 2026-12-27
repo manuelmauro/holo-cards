@@ -1,21 +1,20 @@
 //! The cards: what they are, how they are spawned, and how they move.
 
+mod content;
 mod foil;
-mod material;
-mod spring;
-mod text;
 
 use std::f32::consts::PI;
 
-use bevy::prelude::*;
+use bevy::{
+    asset::embedded_asset, prelude::*, reflect::TypePath, render::render_resource::ShaderType,
+    shader::ShaderRef,
+};
+use holo_cards::{Atlas, Face, Light, Look, MeshCardPlugin, SheetId, Spring};
 
 pub use foil::Foil;
-use material::{CardFaces, CardMaterial};
-use spring::Spring;
-use text::TextAtlas;
 
 use crate::{
-    AppSystems,
+    AppSystems, dev,
     input::{CardFocus, PointerInput},
     layout::Layout,
 };
@@ -24,6 +23,9 @@ use crate::{
 pub const CARD_W: f32 = 2.5;
 pub const CARD_H: f32 = 3.5;
 
+/// The size the faces are laid out in: hundredths of the above.
+const DESIGN: Vec2 = Vec2::new(CARD_W * 100.0, CARD_H * 100.0);
+
 /// Maximum tilt (radians) around the Y and X axes when the pointer is at an edge.
 const MAX_TILT: Vec2 = Vec2::new(0.38, 0.32);
 
@@ -31,13 +33,74 @@ pub struct CardPlugin;
 
 impl Plugin for CardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
-            MaterialPlugin::<CardMaterial>::default(),
-            text::CardTextPlugin,
-        ))
-        .add_systems(Startup, spawn_cards)
-        .add_systems(Update, animate_cards.in_set(AppSystems::Animate))
-        .add_systems(Update, material::sync_materials.in_set(AppSystems::Present));
+        embedded_asset!(app, "card.wesl");
+        app.add_plugins(MeshCardPlugin::<Side>::default())
+            .init_resource::<content::Fonts>()
+            .add_systems(Startup, (print_cards, spawn_cards))
+            .add_systems(Update, animate_cards.in_set(AppSystems::Animate))
+            .add_systems(Update, light_sides.in_set(AppSystems::Present));
+    }
+}
+
+/// One side of a card.
+#[derive(Component, Clone, TypePath)]
+struct Side {
+    foil: Foil,
+    index: usize,
+    back: bool,
+    dim: f32,
+}
+
+/// Must match `Paint` in `card.wesl`.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+struct Paint {
+    frame_color: Vec4,
+    sky_color: Vec4,
+    ground_color: Vec4,
+    seed: f32,
+    dim: f32,
+    back: u32,
+    fade: f32,
+}
+
+impl Face for Side {
+    type Data = Paint;
+
+    fn shader() -> ShaderRef {
+        "embedded://gallery/card/card.wesl".into()
+    }
+
+    fn look(&self) -> Look {
+        Look {
+            design: Some(DESIGN),
+            radius: 13.0,
+            regions: &content::REGIONS,
+            sheet: (!self.back).then_some(SheetId(self.index as u32)),
+            hue: self.foil.hue(),
+            foil: self.foil.foil(),
+            seed: self.seed(),
+            ..default()
+        }
+    }
+
+    fn data(&self) -> Paint {
+        let [frame, sky, ground] = self.foil.palette().map(|c| c.to_srgba().to_vec4());
+        Paint {
+            frame_color: frame,
+            sky_color: sky,
+            ground_color: ground,
+            seed: self.seed(),
+            dim: self.dim,
+            back: self.back as u32,
+            fade: self.foil.fade(),
+        }
+    }
+}
+
+impl Side {
+    /// Varies the art and the flakes between cards.
+    fn seed(&self) -> f32 {
+        self.index as f32 * 1.37 + 0.5
     }
 }
 
@@ -79,41 +142,56 @@ impl Card {
     }
 }
 
+fn print_cards(mut atlas: ResMut<Atlas>, fonts: Res<content::Fonts>) {
+    for index in 0..Foil::ALL.len() {
+        atlas.print(SheetId(index as u32), content::sheet(index, &fonts));
+    }
+}
+
 /// Spawns one card per foil. The layout puts them in place once the viewport
 /// size is known.
-fn spawn_cards(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<CardMaterial>>,
-    text: Res<TextAtlas>,
-) {
+fn spawn_cards(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     let quad = meshes.add(Rectangle::new(CARD_W, CARD_H));
 
     for (index, foil) in Foil::ALL.into_iter().enumerate() {
-        let seed = index as f32 * 1.37 + 0.5;
-        let [front, back] = CardMaterial::faces(foil, seed, &text.image, text::atlas_cell(index))
-            .map(|m| materials.add(m));
-
+        let side = |back| Side {
+            foil,
+            index,
+            back,
+            dim: 0.0,
+        };
         commands
             .spawn((
                 Card::new(index, foil),
-                CardFaces {
-                    front: front.clone(),
-                    back: back.clone(),
-                },
                 Transform::default(),
                 Visibility::default(),
             ))
             .with_children(|card| {
-                card.spawn((Mesh3d(quad.clone()), MeshMaterial3d(front)));
+                card.spawn((Mesh3d(quad.clone()), side(false), Light::default()));
                 // The back is the same quad turned around; back-face culling
                 // shows exactly one side at a time.
                 card.spawn((
                     Mesh3d(quad.clone()),
-                    MeshMaterial3d(back),
+                    side(true),
+                    Light::default(),
                     Transform::from_rotation(Quat::from_rotation_y(PI)),
                 ));
             });
+    }
+}
+
+/// Hands each card's light on to its two sides.
+fn light_sides(cards: Query<(&Card, &Children)>, mut sides: Query<(&mut Side, &mut Light)>) {
+    if dev::bench::off("materials") {
+        return;
+    }
+    for (card, children) in &cards {
+        let mut on_card = sides.iter_many_mut(children);
+        while let Some(Ok((mut side, mut light))) = on_card.fetch_next() {
+            side.dim = card.dim;
+            light.pointer = card.pointer.value;
+            light.hover = card.hover;
+        }
     }
 }
 
