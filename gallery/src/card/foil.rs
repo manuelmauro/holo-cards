@@ -1,6 +1,7 @@
-//! The foil treatments, after the ones in `pokemon-cards-css`.
+//! The six cards' foils, after the ones in `pokemon-cards-css`.
 
 use bevy::prelude::*;
+use holo_cards::{Pattern, Reach};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Foil {
@@ -33,10 +34,40 @@ impl Foil {
         }
     }
 
-    /// The `variant` the shader switches on; must match the constants in
-    /// `holo_card.wesl`.
-    pub fn shader_id(self) -> u32 {
-        self as u32
+    /// The foil itself: finer than on a card in a hand, as these are large.
+    pub fn foil(self) -> holo_cards::Foil {
+        let foil = match self {
+            Foil::RegularHolo => holo_cards::Foil::new(Pattern::Pillars).bands(2.0),
+            Foil::ReverseHolo => holo_cards::Foil::new(Pattern::Brushed)
+                .reach(Reach::AroundArt)
+                .bands(2.0),
+            Foil::Cosmos => holo_cards::Foil::new(Pattern::Cosmos),
+            Foil::RainbowRare => holo_cards::Foil::new(Pattern::Rainbow)
+                .reach(Reach::All)
+                .bands(1.4),
+            Foil::SecretGold => holo_cards::Foil::new(Pattern::Gold)
+                .reach(Reach::All)
+                .gilding(1.0),
+            Foil::Radiant => holo_cards::Foil::new(Pattern::Diamonds).reach(Reach::All),
+        };
+        foil.density(3.2)
+    }
+
+    /// How much of the print's colour is taken away before the foil.
+    pub fn fade(self) -> f32 {
+        match self {
+            Foil::ReverseHolo => 0.3,
+            Foil::RainbowRare => 0.35,
+            _ => 0.0,
+        }
+    }
+
+    /// The colour the foil itself is tinted with.
+    pub fn hue(self) -> Color {
+        match self {
+            Foil::Cosmos => Color::srgb(0.70, 0.20, 1.0),
+            _ => self.palette()[0],
+        }
     }
 
     /// Frame colour, sky colour and ground colour of the card, in sRGB.

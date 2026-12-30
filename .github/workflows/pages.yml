@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -44,18 +44,18 @@ jobs:
           echo "$PWD/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
 
       - name: Build
-        run: cargo build --profile web --target wasm32-unknown-unknown
+        run: cargo build -p gallery --profile web --target wasm32-unknown-unknown
 
       - name: Assemble the site
         run: |
           wasm-bindgen --target web --no-typescript --out-dir site --out-name holo-cards \
-            target/wasm32-unknown-unknown/web/holo-cards.wasm
+            target/wasm32-unknown-unknown/web/gallery.wasm
           wasm-opt -Oz --strip-debug --strip-producers \
             --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
             --enable-mutable-globals --enable-reference-types --enable-multivalue \
             -o site/holo-cards_bg.wasm site/holo-cards_bg.wasm
           cp web/index.html site/
-          cp -R assets site/assets
+          cp -R gallery/assets site/assets
 
       - uses: actions/upload-pages-artifact@v5
         with:

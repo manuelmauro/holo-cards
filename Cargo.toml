@@ -1,10 +1,53 @@
-[package]
-name = "holo-cards"
+# - `holo-cards`: the library: foils, printed text, motion, and cards as
+#   nodes of the UI or as meshes.
+# - `gallery`: six cards to play with, drawn with it.
+[workspace]
+members = ["gallery"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/manuelmauro/holo-cards"
+# Not on crates.io yet: games depend on it by git revision until its API
+# settles.
+publish = false
+
+[workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false }
+
+[package]
+name = "holo-cards"
+description = "Holographic cards for Bevy games: foils, printed text and motion, for a layout and art of your own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+exclude = ["gallery", "web", ".github"]
+
+[features]
+# Cards as meshes in a 3D scene, besides nodes of the UI.
+mesh = ["bevy/bevy_pbr"]
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+# Only what the crate itself uses, so it never turns features on for a game.
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_log",
+    "bevy_picking",
+    "bevy_render",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_window",
+] }
+
+[lints.clippy]
+# Bevy's queries are types like these.
+type_complexity = "allow"
 
 # Bevy is slow unoptimized; optimize dependencies even in dev builds.
 [profile.dev]
@@ -13,7 +56,7 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-# Smaller WebAssembly build for the web demo: `cargo build --profile web --target wasm32-unknown-unknown`.
+# Smaller WebAssembly build for the web demo: `cargo build -p gallery --profile web --target wasm32-unknown-unknown`.
 [profile.web]
 inherits = "release"
 opt-level = "s"

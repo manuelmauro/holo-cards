@@ -3,7 +3,7 @@
 //! Inactive unless `HOLO_BENCH` is set:
 //!
 //! ```sh
-//! HOLO_BENCH=grid cargo run --release
+//! HOLO_BENCH=grid cargo run -p gallery --release
 //! ```
 //!
 //! - `HOLO_BENCH=idle|grid|focus`: `idle` leaves the cards at rest, `grid`
