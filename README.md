@@ -138,7 +138,7 @@ On a touch screen:
 ## Web build
 
 The live demo is built and deployed to GitHub Pages by `.github/workflows/pages.yml`
-on every push to `master`. To build it locally:
+on every push to `main`. To build it locally:
 
 ```sh
 cargo build -p gallery --profile web --target wasm32-unknown-unknown
