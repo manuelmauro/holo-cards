@@ -4,15 +4,16 @@ fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.299, 0.587, 0.114));
 }
 
-// The CSS project's "sunpillar" palette, as a smooth repeating ramp.
+// A rainbow, as a smooth repeating ramp: hues 60 degrees apart in OKLCH, from
+// 10, all at a lightness of 0.82, so that no band is brighter than another.
 fn sunpillar(t: f32) -> vec3<f32> {
     var c = array<vec3<f32>, 6>(
-        vec3<f32>(1.000, 0.478, 0.460),
-        vec3<f32>(1.000, 0.928, 0.380),
-        vec3<f32>(0.659, 1.000, 0.380),
-        vec3<f32>(0.520, 1.000, 0.968),
-        vec3<f32>(0.480, 0.584, 1.000),
-        vec3<f32>(0.847, 0.460, 1.000),
+        vec3<f32>(0.997, 0.661, 0.710),
+        vec3<f32>(0.982, 0.706, 0.364),
+        vec3<f32>(0.627, 0.850, 0.363),
+        vec3<f32>(0.365, 0.860, 0.832),
+        vec3<f32>(0.590, 0.789, 0.996),
+        vec3<f32>(0.863, 0.683, 0.998),
     );
     let x = fract(t) * 6.0;
     let i = u32(floor(x)) % 6u;
