@@ -9,7 +9,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/manuelmauro/holo-cards"
+repository = "https://github.com/nuts-and-bolts-dev/holo-cards"
 # Not on crates.io yet: games depend on it by git revision until its API
 # settles.
 publish = false
