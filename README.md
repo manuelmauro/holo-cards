@@ -3,7 +3,7 @@
 Holographic trading cards for [Bevy](https://bevy.org) 0.20 games, after
 [simeydotme/pokemon-cards-css](https://github.com/simeydotme/pokemon-cards-css).
 
-**[Try the gallery in the browser](https://manuelmauro.github.io/holo-cards/)** (WebGL2, about 10 MB to download).
+**[Try the gallery in the browser](https://nutsandbolts.dev/holo-cards/)** (WebGL2, about 10 MB to download).
 
 The CSS project fakes depth with stacked gradients, blend modes and a pointer-driven
 tilt. Here one fragment shader builds the same layers procedurally: the rainbow
@@ -21,7 +21,7 @@ This repository has two crates:
 ## Use
 
 ```toml
-holo-cards = { git = "https://github.com/manuelmauro/holo-cards", rev = "..." }
+holo-cards = { git = "https://github.com/nuts-and-bolts-dev/holo-cards", rev = "..." }
 ```
 
 A card's face is a component of your game. It names a WESL shader that draws the art,
